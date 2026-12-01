@@ -1,0 +1,12 @@
+{
+  "client_name": "OpenSource Insights",
+  "dashboard_title": "GitHub Developer Monitor",
+  "tracked_users": [
+    "octocat",
+    "torvalds",
+    "clientbridge-user-does-not-exist-987654321987654321"
+  ],
+  "show_location": true,
+  "show_followers": true,
+  "refresh_interval_seconds": 300
+}
