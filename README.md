@@ -148,3 +148,69 @@ The CLI catches `ApiClientError` and displays a readable error message instead o
 ## Author
 
 Built by Mathew Joseph as a learning project for the SkillMe Forward Deployed Engineer internship.
+
+## Week 2: Config-Driven Dashboard
+
+ClientBridge now includes a Streamlit dashboard that displays live GitHub developer profile information using the existing `ApiClient`.
+
+### Client Scenario
+
+OpenSource Insights is a fictional software consultancy that monitors public GitHub profiles. Its team can add or remove developers from a configuration file without modifying application code.
+
+### Features
+
+- Displays GitHub usernames, names, public repository counts, followers, and locations
+- Loads tracked users from `config.json`
+- Allows manual refresh of live profile data
+- Displays the last-updated timestamp
+- Handles individual profile errors without stopping the dashboard
+- Validates configuration and reports missing required keys
+
+### Configuration
+
+The dashboard reads `config.json` from the project root.
+
+Example:
+
+```json
+{
+  "client_name": "OpenSource Insights",
+  "dashboard_title": "GitHub Developer Monitor",
+  "tracked_users": [
+    "octocat",
+    "torvalds",
+    "clientbridge-user-does-not-exist-987654321987654321"
+  ],
+  "show_location": true,
+  "show_followers": true,
+  "refresh_interval_seconds": 300
+}
+```
+
+To track another developer, add their GitHub username to the `tracked_users` list. Remove a username to stop tracking that profile. Save the file and click **Refresh data** in the dashboard.
+
+The `show_location` and `show_followers` settings control which columns are displayed. `refresh_interval_seconds` is included as a configuration preference; data refresh is currently manual.
+
+### Run the Dashboard
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+Run the Streamlit app:
+
+```bash
+python -m streamlit run app.py
+```
+
+Streamlit opens the dashboard in your browser, usually at `http://localhost:8501`.
+
+### Run Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The dashboard uses the GitHub public API. Unauthenticated API requests are subject to GitHub's rate limits. An optional `GITHUB_TOKEN` can be configured in `.env` to increase the available rate limit.
