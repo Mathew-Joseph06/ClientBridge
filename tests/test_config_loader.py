@@ -64,6 +64,18 @@ class ConfigLoaderTests(unittest.TestCase):
         ):
             load_config(path)
 
+    def test_non_string_username_is_rejected(self):
+        invalid_config = self.valid_config.copy()
+        invalid_config["tracked_users"] = ["octocat", 123]
+
+        path = self.write_config(invalid_config)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "'tracked_users' must contain non-empty strings",
+        ):
+            load_config(path)
+
     def test_duplicate_usernames_are_rejected(self):
         invalid_config = self.valid_config.copy()
         invalid_config["tracked_users"] = ["octocat", "Octocat"]
