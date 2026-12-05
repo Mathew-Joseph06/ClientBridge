@@ -1,26 +1,53 @@
 import os
 import time
+import logging
+import random
 from collections.abc import Mapping
+
 import requests
 from dotenv import load_dotenv
+
+from logging_config import configure_logging
 
 load_dotenv()
 
 BASE_URL = "https://api.github.com"
+logger = configure_logging()
 
 
 class ApiClientError(Exception):
-    """Raised when the Api request fails."""
+    """Raised when the API request fails."""
 
 
 class ApiClient:
     def __init__(self):
         self.session = requests.Session()
+        self.simulate_rate_limit = (
+            os.getenv("SIMULATE_RATE_LIMIT", "false").lower() == "true"
+        )
+
+        try:
+            self.rate_limit_simulation_percent = float(
+                os.getenv("RATE_LIMIT_SIMULATION_PERCENT", "30")
+            )
+        except ValueError:
+            raise ApiClientError("RATE_LIMIT_SIMULATION_PERCENT must be a number.")
+
+        if not 0 <= self.rate_limit_simulation_percent <= 100:
+            raise ApiClientError(
+                "RATE_LIMIT_SIMULATION_PERCENT must be between 0 and 100."
+            )
+        self.simulate_outage_username = os.getenv(
+            "SIMULATE_OUTAGE_USERNAME", ""
+        ).strip()
 
         token = os.getenv("GITHUB_TOKEN")
 
         self.session.headers.update(
-            {"Accept": "application/vnd.github+json", "User-Agent": "ClientBridge"}
+            {
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "ClientBridge",
+            }
         )
 
         if token:
@@ -76,52 +103,166 @@ class ApiClient:
 
         return 1
 
+    def _log_request(
+        self,
+        endpoint,
+        attempt,
+        started_at,
+        outcome,
+        status_code=None,
+        error=None,
+    ):
+        duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
+
+        logger.log(
+            logging.WARNING if outcome != "success" else logging.INFO,
+            "API request %s",
+            outcome,
+            extra={
+                "event": "api_request",
+                "endpoint": endpoint,
+                "attempt": attempt,
+                "duration_ms": duration_ms,
+                "status_code": status_code,
+                "outcome": outcome,
+                "error": error,
+            },
+        )
+
     def _get(self, endpoint):
         url = f"{BASE_URL}{endpoint}"
 
-        for attempt in range(3):
+        for attempt in range(1, 4):
+            started_at = time.perf_counter()
+
             try:
-                response = self.session.get(url, timeout=10)
+                if self.simulate_outage_username and (
+                    endpoint == f"/users/{self.simulate_outage_username}"
+                    or endpoint.startswith(f"/users/{self.simulate_outage_username}/")
+                ):
+                    response = requests.Response()
+                    response.status_code = 503
+                    response.headers["Retry-After"] = "1"
+                    response._content = b'{"message": "Simulated service outage"}'
+                    response.url = url
+
+                    logger.warning(
+                        "Simulated API outage",
+                        extra={
+                            "event": "outage_simulation",
+                            "endpoint": endpoint,
+                            "username": self.simulate_outage_username,
+                        },
+                    )
+
+                elif (
+                    self.simulate_rate_limit
+                    and attempt == 1
+                    and random.random() < self.rate_limit_simulation_percent / 100
+                ):
+                    response = requests.Response()
+                    response.status_code = 429
+                    response.headers["Retry-After"] = "1"
+                    response._content = b'{"message": "Simulated API rate limit"}'
+                    response.url = url
+
+                    logger.info(
+                        "Simulated rate limit response",
+                        extra={
+                            "event": "rate_limit_simulation",
+                            "endpoint": endpoint,
+                        },
+                    )
+                else:
+                    response = self.session.get(url, timeout=10)
 
                 status_code = response.status_code
                 rate_limited = self._is_rate_limited(response)
 
-                should_retry = status_code >= 500 or rate_limited
-
-                if should_retry and attempt < 2:
-                    time.sleep(self._get_retry_delay(response))
-                    continue
-
-                if not response.ok:
-                    if rate_limited:
-                        raise ApiClientError(
-                            "GitHub API rate limit exceeded. "
-                            "Please wait before trying again."
-                        )
-
-                    raise ApiClientError(
-                        f"API request failed: HTTP {status_code}"
+                if rate_limited:
+                    self._log_request(
+                        endpoint,
+                        attempt,
+                        started_at,
+                        "rate_limited",
+                        status_code,
                     )
 
-                try:
-                    return response.json()
-                except ValueError as exc:
+                    if attempt < 3:
+                        time.sleep(self._get_retry_delay(response))
+                        continue
+
                     raise ApiClientError(
-                        "The API returned invalid JSON."
-                    ) from exc
+                        "GitHub API rate limit exceeded. "
+                        "Please wait before trying again."
+                    )
+
+                if status_code >= 500:
+                    self._log_request(
+                        endpoint,
+                        attempt,
+                        started_at,
+                        "error",
+                        status_code,
+                    )
+
+                    if attempt < 3:
+                        time.sleep(self._get_retry_delay(response))
+                        continue
+
+                    raise ApiClientError(f"API request failed: HTTP {status_code}")
+
+                if not response.ok:
+                    self._log_request(
+                        endpoint,
+                        attempt,
+                        started_at,
+                        "error",
+                        status_code,
+                    )
+
+                    raise ApiClientError(f"API request failed: HTTP {status_code}")
+
+                try:
+                    data = response.json()
+                except ValueError as exc:
+                    self._log_request(
+                        endpoint,
+                        attempt,
+                        started_at,
+                        "error",
+                        status_code,
+                        str(exc),
+                    )
+
+                    raise ApiClientError("The API returned invalid JSON.") from exc
+
+                self._log_request(
+                    endpoint,
+                    attempt,
+                    started_at,
+                    "success",
+                    status_code,
+                )
+
+                return data
 
             except requests.RequestException as exc:
-                if attempt < 2:
+                self._log_request(
+                    endpoint,
+                    attempt,
+                    started_at,
+                    "error",
+                    error=str(exc),
+                )
+
+                if attempt < 3:
                     time.sleep(1)
                     continue
 
-                raise ApiClientError(
-                    f"Network request failed: {exc}"
-                ) from exc
+                raise ApiClientError(f"Network request failed: {exc}") from exc
 
-        raise ApiClientError(
-            "API request failed after 3 attempts."
-        )
+        raise ApiClientError("API request failed after 3 attempts.")
 
     def get_user_profile(self, username):
         if not username or not username.strip():

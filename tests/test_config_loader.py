@@ -64,6 +64,42 @@ class ConfigLoaderTests(unittest.TestCase):
         ):
             load_config(path)
 
+    def test_duplicate_usernames_are_rejected(self):
+        invalid_config = self.valid_config.copy()
+        invalid_config["tracked_users"] = ["octocat", "Octocat"]
+
+        path = self.write_config(invalid_config)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "must not contain duplicates",
+        ):
+            load_config(path)
+
+    def test_refresh_interval_below_minimum_is_rejected(self):
+        invalid_config = self.valid_config.copy()
+        invalid_config["refresh_interval_seconds"] = 10
+
+        path = self.write_config(invalid_config)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "between 30 and 86400",
+        ):
+            load_config(path)
+
+    def test_refresh_interval_above_maximum_is_rejected(self):
+        invalid_config = self.valid_config.copy()
+        invalid_config["refresh_interval_seconds"] = 90000
+
+        path = self.write_config(invalid_config)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "between 30 and 86400",
+        ):
+            load_config(path)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -46,6 +46,13 @@ def load_config(path="config.json"):
     ):
         raise ValueError("'tracked_users' must contain non-empty strings.")
 
+    normalized_users = [
+        username.strip().lower() for username in config["tracked_users"]
+    ]
+
+    if len(normalized_users) != len(set(normalized_users)):
+        raise ValueError("'tracked_users' must not contain duplicates.")
+
     if not isinstance(config["show_location"], bool):
         raise ValueError("'show_location' must be true or false.")
 
@@ -57,7 +64,7 @@ def load_config(path="config.json"):
     if isinstance(interval, bool) or not isinstance(interval, int):
         raise ValueError("'refresh_interval_seconds' must be an integer.")
 
-    if interval <= 0:
-        raise ValueError("'refresh_interval_seconds' must be greater than 0.")
+    if not 30 <= interval <= 86400:
+        raise ValueError("'refresh_interval_seconds' must be between 30 and 86400.")
 
     return config
